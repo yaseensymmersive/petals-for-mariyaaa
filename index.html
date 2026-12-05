@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>for mariyaaa</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; background: #040308; overflow: hidden;
+  }
+  body { min-height: 100dvh; }
+  canvas { display: block; width: 100%; height: 100dvh; }
+  .note {
+    position: fixed;
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    top: max(18px, calc(env(safe-area-inset-top) + 4vh));
+    text-align: center;
+    pointer-events: none;
+    font-family: Georgia, "Iowan Old Style", Palatino, serif;
+    font-style: italic;
+  }
+  .note p { margin: 0.15em 0; }
+  .sorry { color: #ffd6dc; font-size: clamp(15px, 3.6vw, 20px); }
+  .love { color: #ffe8ec; font-size: clamp(22px, 5.4vw, 30px); }
+  .why { color: #ffced6; font-size: clamp(13px, 3.1vw, 17px); }
+  .word {
+    display: inline-block;
+    opacity: 0;
+    animation: petal 1.5s ease forwards;
+    animation-delay: calc(var(--at) * 1s);
+  }
+  @keyframes petal {
+    0% { opacity: 0; transform: translateY(-16px) rotate(var(--tilt)); filter: blur(1.5px); }
+    70% { filter: blur(0); }
+    100% { opacity: 1; transform: none; filter: none; }
+  }
+  @media (max-width: 720px) {
+    .sorry { font-size: 16px; }
+    .love { font-size: 26px; }
+    .why { font-size: 14px; }
+  }
+  @media (min-width: 900px) {
+    .note { top: 6vh; }
+    .sorry { font-size: 22px; }
+    .love { font-size: 36px; }
+    .why { font-size: 18px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .word { animation: none; opacity: 1; }
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="note" aria-live="polite">
+  <p class="sorry">
+    <span class="word" style="--at:7.4;--tilt:-5deg">i'm</span>
+    <span class="word" style="--at:7.7;--tilt:3deg">sorry,</span>
+    <span class="word" style="--at:8.05;--tilt:-2deg">mariyaaa</span>
+  </p>
+  <p class="love">
+    <span class="word" style="--at:8.7;--tilt:-4deg">i</span>
+    <span class="word" style="--at:8.95;--tilt:2deg">love</span>
+    <span class="word" style="--at:9.2;--tilt:-3deg">you</span>
+  </p>
+  <p class="why">
+    <span class="word" style="--at:9.8;--tilt:3deg">this</span>
+    <span class="word" style="--at:10.0;--tilt:-2deg">is</span>
+    <span class="word" style="--at:10.2;--tilt:4deg">my</span>
+    <span class="word" style="--at:10.45;--tilt:-3deg">apology</span>
+  </p>
+</div>
+<script>
+const W = 640, H = 1000;
+const PETAL = [[0,0.02],[0.08,0.10],[0.22,0.28],[0.34,0.50],[0.36,0.70],[0.26,0.90],[0.10,1.02],[0,0.90],[-0.10,1.02],[-0.26,0.90],[-0.36,0.70],[-0.34,0.50],[-0.22,0.28],[-0.08,0.10]];
+const TAU = Math.PI * 2;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const smooth = (a, b, t) => {
+  if (b <= a) return t >= b ? 1 : 0;
+  const x = clamp((t - a) / (b - a), 0, 1);
+  return x * x * (3 - 2 * x);
+};
+const rot = (v, deg) => {
+  const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  return [c * v[0] - s * v[1], s * v[0] + c * v[1]];
+};
+const unit = (v) => {
+  const n = Math.hypot(v[0], v[1]) || 1;
+  return [v[0] / n, v[1] / n];
+};
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rnd = mulberry32(7);
+const rand = (a, b) => a + (b - a) * rnd();
+
+function sampleBezier(p0, p1, p2, p3, u) {
+  const o = 1 - u;
+  const p = [
+    o**3*p0[0] + 3*o*o*u*p1[0] + 3*o*u*u*p2[0] + u**3*p3[0],
+    o**3*p0[1] + 3*o*o*u*p1[1] + 3*o*u*u*p2[1] + u**3*p3[1],
+  ];
+  const d = unit([
+    3*o*o*(p1[0]-p0[0]) + 6*o*u*(p2[0]-p1[0]) + 3*u*u*(p3[0]-p2[0]),
+    3*o*o*(p1[1]-p0[1]) + 6*o*u*(p2[1]-p1[1]) + 3*u*u*(p3[1]-p2[1]),
+  ]);
+  return [p, d];
+}
+
+function makeBranch(p0, p1, p2, p3, r0, r1, t0, t1) {
+  const length = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]);
+  const n = Math.max(24, Math.floor(length / 2.2));
+  const pts = [], tangents = [], normals = [], radii = [], us = [];
+  for (let i = 0; i < n; i++) {
+    const u = i / (n - 1);
+    const [p, d] = sampleBezier(p0, p1, p2, p3, u);
+    pts.push(p); tangents.push(d); normals.push([-d[1], d[0]]); us.push(u);
+    const taper = (1 - u) ** 0.85;
+    radii.push((r0 * taper + r1 * (1 - taper)) * (1 + 0.035 * Math.sin(u * 28 + r0)));
+  }
+  return { p0, p1, p2, p3, r0, r1, t0, t1, pts, tangents, normals, radii, us,
+    radiusAt: (u) => r0 * (1 - u) ** 0.85 + r1 * (1 - (1 - u) ** 0.85) };
+}
+
+const branches = [];
+const flowers = [];
+function add(parent, u, ang, length, bend, r0, r1, t0, t1) {
+  let p0, d;
+  if (!parent) { p0 = [W * 0.48, H * 0.80]; d = [0.02, -1]; }
+  else { [p0, d] = sampleBezier(parent.p0, parent.p1, parent.p2, parent.p3, u); }
+  d = unit(rot(d, ang));
+  const side = [-d[1], d[0]];
+  const p1 = [p0[0] + d[0] * length * 0.34 + side[0] * bend, p0[1] + d[1] * length * 0.34 + side[1] * bend];
+  const p2 = [p0[0] + d[0] * length * 0.68 + side[0] * bend * 0.30, p0[1] + d[1] * length * 0.68 + side[1] * bend * 0.30];
+  const p3 = [p0[0] + d[0] * length, p0[1] + d[1] * length];
+  const br = makeBranch(p0, p1, p2, p3, r0, r1, t0, t1);
+  branches.push(br);
+  return br;
+}
+const trunk = add(null, 0, 7, 470, 28, 14, 2.5, 0.40, 3.4);
+const lowL = add(trunk, 0.30, -34, 118, -12, 5.6, 1.3, 2.2, 4.3);
+const lowR = add(trunk, 0.42, 30, 124, 10, 5.8, 1.35, 2.5, 4.55);
+const midL = add(trunk, 0.56, -28, 150, -14, 5.2, 1.2, 3.05, 5.1);
+const midR = add(trunk, 0.66, 26, 142, 12, 4.8, 1.15, 3.3, 5.3);
+const upL = add(trunk, 0.80, -22, 118, -8, 3.6, 1.0, 3.75, 5.6);
+const upR = add(trunk, 0.88, 18, 100, 7, 3.0, 0.9, 4.0, 5.8);
+const tip = add(trunk, 0.97, -4, 86, 4, 2.3, 0.75, 4.25, 5.95);
+const twigs = [
+  add(lowL, 0.70, -22, 62, -5, 2.2, 0.7, 3.7, 5.15),
+  add(lowR, 0.68, 20, 66, 5, 2.2, 0.7, 3.9, 5.3),
+  add(midL, 0.55, -24, 70, -6, 2.2, 0.65, 4.3, 5.8),
+  add(midL, 0.82, 16, 52, 4, 1.8, 0.6, 4.55, 6.0),
+  add(midR, 0.52, 22, 74, 6, 2.2, 0.65, 4.5, 6.0),
+  add(midR, 0.84, -14, 48, -3, 1.7, 0.55, 4.8, 6.15),
+  add(upL, 0.72, -18, 46, -3, 1.6, 0.5, 5.05, 6.3),
+];
+[[trunk,0.93,34,6.15,0.15,0.4],[tip,0.96,28,11.4,0.55,0.2],[upL,0.96,36,6.55,0.22,1.1],[upR,0.95,32,6.85,0.35,2.2],
+ [midL,0.97,40,6.25,0.10,0.7],[midR,0.97,38,6.45,0.28,1.8],[lowL,0.96,33,6.05,0.42,2.6],[lowR,0.96,34,6.35,0.18,0.9],
+ [twigs[0],0.94,28,6.9,0.55,1.4],[twigs[1],0.94,29,7.05,0.30,2.8],[twigs[2],0.95,31,7.35,0.08,0.3],[twigs[3],0.94,26,7.55,0.48,1.6],
+ [twigs[4],0.95,32,7.2,0.20,2.4],[twigs[5],0.94,25,7.7,0.62,0.6],[twigs[6],0.94,24,11.6,0.62,1.9],
+ [midL,0.62,27,7.4,0.38,2.1],[midR,0.58,26,7.6,0.50,0.5],[trunk,0.72,24,7.9,0.25,1.3],[upL,0.62,22,8.05,0.70,2.7]
+].forEach(([br, u, size, delay, tint, spin], i) => {
+  flowers.push({ br, u, size: size * rand(0.92, 1.08), delay: delay + rand(-0.05, 0.05), tint, rot: spin + rand(-0.18, 0.18), i });
+});
+
+const motes = Array.from({ length: 36 }, () => ({
+  x: rand(30, W - 30), y: rand(20, H - 20), p: rand(0, TAU), s: rand(0.7, 1.5), v: rand(4, 12),
+}));
+const fallers = Array.from({ length: 34 }, () => ({
+  x: rand(-30, W + 30),
+  y: rand(0, H + 80),
+  speed: rand(36, 88),
+  drift: rand(14, 42),
+  phase: rand(0, TAU),
+  spin: rand(-0.9, 0.9),
+  rot: rand(0, TAU),
+  len: rand(11, 24),
+  tint: rand(0.08, 0.75),
+  alpha: rand(0.45, 0.9),
+}));
+
+function deform(p, t) {
+  const lift = ((H - p[1]) / H) ** 1.35;
+  const x = p[0] + Math.sin(t * 1.15 + p[1] * 0.013) * 8 * lift + Math.sin(t * 0.47 + 1.7) * 1.6 * lift;
+  return [x, p[1]];
+}
+function wood(r0) {
+  if (r0 > 8) return ["#361c14", "#76422a", "#c48e68"];
+  if (r0 > 4) return ["#4e2820", "#96523a", "#d69c76"];
+  return ["#6e3a34", "#b0664e", "#e4a88c"];
+}
+function petalColor(tint) {
+  const mix = (a, b) => a.map((v, i) => Math.round(v * (1 - tint) + b[i] * tint));
+  const hex = (c) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+  return [
+    hex(mix([255, 186, 202], [244, 126, 162])),
+    hex(mix([255, 232, 236], [255, 186, 204])),
+    hex(mix([255, 250, 250], [255, 220, 228])),
+  ];
+}
+function ribbon(ctx, samples) {
+  if (samples.length < 2) return;
+  ctx.beginPath();
+  samples.forEach((s, i) => {
+    const x = s.x + s.nx * s.r, y = s.y + s.ny * s.r;
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  for (let i = samples.length - 1; i >= 0; i--) {
+    const s = samples[i];
+    ctx.lineTo(s.x - s.nx * s.r, s.y - s.ny * s.r);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+function drawBranch(ctx, br, t, sway) {
+  sway = sway == null ? t : sway;
+  const g = smooth(br.t0, br.t1, t);
+  if (g <= 0.004) return;
+  const last = Math.max(2, Math.floor(g * (br.pts.length - 1)) + 1);
+  const body = [], shine = [];
+  for (let i = 0; i < last; i++) {
+    const u = br.us[i];
+    const fade = u <= g - 0.045 ? 1 : clamp((g - u) / 0.045, 0, 1);
+    const r = br.radii[i] * (0.25 + 0.75 * fade);
+    const [x, y] = deform(br.pts[i], sway);
+    const [nx, ny] = br.normals[i];
+    body.push({ x, y, nx, ny, r });
+    shine.push({ x: x - r * 0.22, y: y - r * 0.28, nx, ny, r: r * 0.34 });
+  }
+  const [shadow, bark, hi] = wood(br.r0);
+  ctx.fillStyle = shadow;
+  ribbon(ctx, body.map((s) => ({ x: s.x + 1.1, y: s.y + 1.6, nx: s.nx, ny: s.ny, r: s.r * 1.05 })));
+  ctx.fillStyle = bark; ribbon(ctx, body);
+  ctx.fillStyle = hi; ribbon(ctx, shine);
+  const a = body[0], b = body[body.length - 1];
+  ctx.fillStyle = bark;
+  ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, TAU); ctx.fill();
+  if (g < 0.99 && g > 0.03) {
+    const [p] = sampleBezier(br.p0, br.p1, br.p2, br.p3, Math.min(0.999, g));
+    const [x, y] = deform(p, sway);
+    ctx.fillStyle = "#ffe2c4";
+    ctx.beginPath(); ctx.arc(x, y, 2.2, 0, TAU); ctx.fill();
+  }
+}
+function drawPetal(ctx, x, y, ang, len, tint) {
+  const cols = petalColor(tint);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  [[1, cols[0]], [0.68, cols[1]], [0.38, cols[2]]].forEach(([sc, col]) => {
+    ctx.beginPath();
+    PETAL.forEach((p, i) => {
+      const px = p[0] * len * sc, py = p[1] * len * sc;
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    });
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.fill();
+  });
+  ctx.restore();
+}
+function drawBud(ctx, pos, dir, amount, size, tint) {
+  const d = unit(dir);
+  const length = size * (0.42 + 0.28 * amount);
+  const width = length * 0.46;
+  const mid = [pos[0] + d[0] * length * 0.45, pos[1] + d[1] * length * 0.45];
+  ctx.fillStyle = "#603430";
+  ctx.beginPath(); ctx.arc(pos[0] - d[0] * width * 0.1, pos[1] - d[1] * width * 0.1, width * 0.42, 0, TAU); ctx.fill();
+  const body = [Math.round(206 * (1 - tint) + 168 * tint), Math.round(104 * (1 - tint) + 64 * tint), Math.round(132 * (1 - tint) + 96 * tint)];
+  ctx.fillStyle = `rgb(${body.join(",")})`;
+  ctx.beginPath(); ctx.arc(mid[0], mid[1], width * 0.62, 0, TAU); ctx.fill();
+  ctx.fillStyle = "#ffd6e0";
+  ctx.beginPath(); ctx.arc(mid[0] + d[0] * length * 0.35, mid[1] + d[1] * length * 0.35, width * 0.24, 0, TAU); ctx.fill();
+}
+function drawFalling(ctx, sway, vw, vh) {
+  const appear = smooth(5.5, 7.2, Math.min(sway, 14.5));
+  if (appear <= 0.02) return;
+  const span = vh + 80;
+  fallers.forEach((p) => {
+    const y = ((p.y / H) * span + sway * p.speed * (vh / H)) % span;
+    const wrapped = ((y % span) + span) % span - 30;
+    const x = (p.x / W) * vw + Math.sin(sway * 0.65 + p.phase) * p.drift * (vw / W);
+    ctx.globalAlpha = p.alpha * appear;
+    drawPetal(ctx, x, wrapped, p.rot + sway * p.spin, p.len * Math.max(vw, vh) / 900, p.tint);
+  });
+  ctx.globalAlpha = 1;
+}
+function drawFlower(ctx, pos, bloom, size, tint, spin) {
+  if (bloom < 0.55) drawBud(ctx, pos, [0, -1], clamp(bloom / 0.4, 0, 1), size, tint);
+  if (bloom < 0.34) return;
+  const open = smooth(0.34, 1, bloom);
+  const len = size * (0.55 + 0.62 * open);
+  for (let i = 0; i < 5; i++) drawPetal(ctx, pos[0], pos[1], spin + i * TAU / 5, len, tint);
+  ctx.fillStyle = "#ff7a9c";
+  ctx.beginPath(); ctx.arc(pos[0], pos[1], size * 0.13, 0, TAU); ctx.fill();
+  ctx.fillStyle = "#ffe496";
+  ctx.beginPath(); ctx.arc(pos[0], pos[1], size * 0.05, 0, TAU); ctx.fill();
+}
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const jump = Number(new URLSearchParams(location.search).get("t")) || 0;
+let started = performance.now() - jump * 1000;
+let run = 0;
+function frame(now) {
+  const mine = run;
+  const sway = (now - started) / 1000;
+  const t = Math.min(14.5, sway);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const vw = window.innerWidth, vh = window.innerHeight;
+  canvas.width = Math.floor(vw * dpr);
+  canvas.height = Math.floor(vh * dpr);
+  const scale = Math.min(vw / W, vh / H);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#040308";
+  ctx.fillRect(0, 0, vw, vh);
+  drawFalling(ctx, sway, vw, vh);
+  ctx.translate((vw - W * scale) / 2, (vh - H * scale) / 2);
+  ctx.scale(scale, scale);
+
+  motes.forEach((m) => {
+    const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(sway * 1.4 + m.p));
+    const x = m.x + Math.sin(sway * 0.3 + m.p) * 6;
+    const y = ((m.y - sway * m.v) % (H + 20) + (H + 20)) % (H + 20) - 10;
+    const c = Math.round(150 * tw);
+    ctx.fillStyle = `rgb(${c},${c},${Math.min(255, c + 18)})`;
+    ctx.beginPath(); ctx.arc(x, y, m.s, 0, TAU); ctx.fill();
+  });
+  branches.forEach((br) => drawBranch(ctx, br, t, sway));
+  const ordered = flowers.slice().sort((a, b) => sampleBezier(b.br.p0, b.br.p1, b.br.p2, b.br.p3, b.u)[0][1] - sampleBezier(a.br.p0, a.br.p1, a.br.p2, a.br.p3, a.u)[0][1]);
+  ordered.forEach((fl) => {
+    const g = smooth(fl.br.t0, fl.br.t1, t);
+    if (g < fl.u - 0.02) return;
+    const [p, dir] = sampleBezier(fl.br.p0, fl.br.p1, fl.br.p2, fl.br.p3, fl.u);
+    const pos = deform(p, sway); // follows the breeze after the branch has opened
+    const bloom = smooth(fl.delay, fl.delay + 1.8, t);
+    if (bloom <= 0.02) {
+      const arrive = fl.br.t0 + (fl.br.t1 - fl.br.t0) * fl.u;
+      const bud = smooth(arrive, arrive + 0.55, t);
+      if (bud > 0.04) drawBud(ctx, pos, dir, bud, fl.size, fl.tint);
+      return;
+    }
+    drawFlower(ctx, pos, bloom, fl.size, fl.tint, fl.rot);
+  });
+  flowers.forEach((fl) => {
+    if (fl.i % 3 && fl.i % 5) return;
+    const release = fl.delay + 1.7 + (fl.i % 4) * 0.2;
+    const age = sway - release;
+    if (age <= 0 || age > 7) return;
+    const [p] = sampleBezier(fl.br.p0, fl.br.p1, fl.br.p2, fl.br.p3, fl.u);
+    const origin = deform(p, release);
+    const x = origin[0] + (16 + (fl.i % 5) * 5) * age + Math.sin(age * 2.1 + fl.i) * 12;
+    const y = origin[1] + (-4 + (fl.i % 3) * 4) * age + 9 * age * age;
+    const fade = age > 4.2 ? clamp(1 - (age - 4.2) / 2.6, 0, 1) : 1;
+    if (fade < 0.02) return;
+    ctx.globalAlpha = fade;
+    drawPetal(ctx, x, y, fl.rot + age * 0.8, fl.size * 0.62, fl.tint);
+    ctx.globalAlpha = 1;
+  });
+  if (mine === run) requestAnimationFrame(frame);
+}
+addEventListener("pointerdown", () => { run++; started = performance.now(); requestAnimationFrame(frame); });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
